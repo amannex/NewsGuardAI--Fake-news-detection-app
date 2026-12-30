@@ -6,19 +6,18 @@ import pickle
 import os
 import contextlib
 
-from utils.preprocessing import clean_text
+from utils.preprocessing import clean_text, to_model_input
 from utils.explain import XAIExplainer
-from tensorflow.keras.preprocessing.sequence import pad_sequences
 
 # Global variables for loaded artifacts
 model = None
 tokenizer = None
 explainer = None
 
+MIN_WORDS = 20
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_PATH = os.path.join(BASE_DIR, 'model', 'model.h5')
 TOKENIZER_PATH = os.path.join(BASE_DIR, 'model', 'tokenizer.pkl')
-MAX_LENGTH = 50
 
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -27,7 +26,7 @@ async def lifespan(app: FastAPI):
         model = tf.keras.models.load_model(MODEL_PATH)
         with open(TOKENIZER_PATH, 'rb') as f:
             tokenizer = pickle.load(f)
-        explainer = XAIExplainer(model, tokenizer, max_length=MAX_LENGTH)
+        explainer = XAIExplainer(model, tokenizer)
         print("Model and Tokenizer loaded successfully.")
     else:
         print("Warning: Model or Tokenizer not found! Please run train.py.")
@@ -57,11 +56,13 @@ def predict_news(req: PredictionRequest):
     original_text = req.text.strip()
     if not original_text:
         raise HTTPException(status_code=400, detail="Input text cannot be empty.")
+    # The model only learned from full articles, so a headline alone would be a guess.
+    if len(clean_text(original_text).split()) < MIN_WORDS:
+        raise HTTPException(status_code=400, detail=f"Please paste at least {MIN_WORDS} words of the article.")
 
     # 1. Preprocess the text to get sequence
-    cleaned = clean_text(original_text)
-    seq = tokenizer.texts_to_sequences([cleaned])
-    padded = pad_sequences(seq, maxlen=MAX_LENGTH, padding='post', truncating='post')
+    # The length comes from the model itself, so it always matches training.
+    padded = to_model_input(tokenizer, [original_text], model.input_shape[1])
 
     # 2. Get Prediction
     # model pred is probability of REAL

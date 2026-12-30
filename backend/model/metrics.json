@@ -1,0 +1,18 @@
+{
+  "articles": {
+    "train": 30133,
+    "validation": 3767,
+    "test": 3767
+  },
+  "epochs_run": 4,
+  "test": {
+    "accuracy": 0.9796,
+    "fake_caught": 0.9728,
+    "real_kept": 0.9851
+  },
+  "baseline_tfidf_logistic_regression": {
+    "accuracy": 0.97,
+    "fake_caught": 0.9633,
+    "real_kept": 0.9754
+  }
+}

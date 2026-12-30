@@ -1,97 +1,112 @@
+"""Train the fake news classifier: python model/train.py
+
+Needs train.parquet, validation.parquet and test.parquet in backend/data.
+The README says where to get them.
+"""
+import json
+import os
+import pickle
+import sys
+
 import numpy as np
 import pandas as pd
 import tensorflow as tf
-from tensorflow.keras.preprocessing.text import Tokenizer
-from tensorflow.keras.preprocessing.sequence import pad_sequences
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, confusion_matrix
+from sklearn.model_selection import train_test_split
+from tensorflow.keras.layers import LSTM, Bidirectional, Dense, Dropout, Embedding, Input
 from tensorflow.keras.models import Sequential
-from tensorflow.keras.layers import Embedding, LSTM, Dense, Bidirectional, Dropout
-import pickle
-import os
+from tensorflow.keras.preprocessing.text import Tokenizer
 
-# Set paths for the real ISOT dataset
-base_dir = os.path.dirname(os.path.dirname(__file__))
-fake_csv_path = os.path.join(base_dir, 'data', 'Fake.csv')
-true_csv_path = os.path.join(base_dir, 'data', 'True.csv')
+BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, BACKEND)
+from utils.preprocessing import clean_text, to_model_input
 
-if os.path.exists(fake_csv_path) and os.path.exists(true_csv_path):
-    print("--- Loading Large Dataset (ISOT) ---")
-    fake_df = pd.read_csv(fake_csv_path)
-    true_df = pd.read_csv(true_csv_path)
-    
-    # Create labels: 0 = FAKE, 1 = REAL
-    fake_df['label'] = 0
-    true_df['label'] = 1
-    
-    # Combine and shuffle
-    df = pd.concat([fake_df, true_df]).sample(frac=1, random_state=42).reset_index(drop=True)
-    
-    # Optional: For speed during testing, you can limit the dataset size here
-    # df = df.head(50000) 
-    
-    texts = df['text'].astype(str).tolist()
-    labels = df['label'].values
-    
-    # Larger parameters for a real dataset
-    vocab_size = 10000
-    max_length = 200
-else:
-    print("--- Large dataset not found. Using Dummy Dataset ---")
-    texts = [
-        "The president just announced a brand new policy that will impact the economy heavily, reliable experts say.", # REAL
-        "Aliens discovered building pyramids on Mars base! Shocking video evidence that the government is hiding.", # FAKE
-        "Stock market sees a slight bump today after tech companies release their quarterly earnings reports.", # REAL
-        "You won't believe this miracle cure! Doctors hate it. Drink this one liquid to instantly lose 50 pounds.", # FAKE
-        "Local school district votes to increase funding for the arts program next year.", # REAL
-        "Breaking: Famous celebrity found alive in secret underground bunker after supposedly passing away 10 years ago.", # FAKE
-        "The new smartphone from TechCorp features a better battery and upgraded camera system.", # REAL
-        "Earth is actually flat, say scientists who were recently silenced by the deep state.", # FAKE
-        "City council approves road repair budget for the upcoming fiscal quarter.", # REAL
-        "Zombie virus outbreak reported in a remote village! CDC covering it up!", # FAKE
-    ] * 10  # Duplicate to have enough samples for training
+VOCAB_SIZE = 10000
+MAX_LENGTH = 200
+MIN_WORDS = 20
 
-    # 0 = FAKE, 1 = REAL
-    labels = [1, 0, 1, 0, 1, 0, 1, 0, 1, 0] * 10
-    labels = np.array(labels)
 
-    # Smaller parameters for dummy
-    vocab_size = 1000
-    max_length = 50
-embedding_dim = 16
-trunc_type = 'post'
-padding_type = 'post'
-oov_tok = "<OOV>"
+def load_articles():
+    folder = os.path.join(BACKEND, "data")
+    frames = [pd.read_parquet(os.path.join(folder, f"{s}.parquet")) for s in ("train", "validation", "test")]
+    df = pd.concat(frames, ignore_index=True)[["text", "label"]].dropna()
+    # Rows with no capital letters come from a second source whose labels are
+    # unreliable: rumours and conspiracy posts are marked as real.
+    df = df[df.text.str.contains("[A-Z]")].copy()
+    df["clean"] = df.text.map(clean_text)
+    df = df[df.clean.str.split().str.len() >= MIN_WORDS]
+    # Remove copies before splitting, so no article is in both training and test.
+    # Comparing the opening words also catches lightly edited reposts.
+    df["opening"] = df.clean.str.split().str[:30].str.join(" ")
+    return df.drop_duplicates("opening").drop_duplicates("clean").reset_index(drop=True)
 
-print("--- Tokenizing Text ---")
-tokenizer = Tokenizer(num_words=vocab_size, oov_token=oov_tok)
-tokenizer.fit_on_texts(texts)
 
-sequences = tokenizer.texts_to_sequences(texts)
-padded = pad_sequences(sequences, maxlen=max_length, padding=padding_type, truncating=trunc_type)
+def build_model():
+    return Sequential([
+        Input(shape=(MAX_LENGTH,)),
+        Embedding(VOCAB_SIZE, 16, mask_zero=True),
+        Bidirectional(LSTM(64, return_sequences=True)),
+        Dropout(0.5),
+        Bidirectional(LSTM(32)),
+        Dense(32, activation="relu"),
+        Dense(1, activation="sigmoid"),
+    ])
 
-print("--- Building the BiLSTM Model ---")
-model = Sequential([
-    Embedding(vocab_size, embedding_dim, input_length=max_length),
-    Bidirectional(LSTM(64, return_sequences=True)),
-    Dropout(0.5),
-    Bidirectional(LSTM(32)),
-    Dense(32, activation='relu'),
-    Dense(1, activation='sigmoid')  # Binary classification
-])
 
-model.compile(loss='binary_crossentropy', optimizer='adam', metrics=['accuracy'])
-model.summary()
+def score(labels, probabilities):
+    predicted = (np.asarray(probabilities) >= 0.5).astype(int)
+    (fake_ok, fake_missed), (real_missed, real_ok) = confusion_matrix(labels, predicted, labels=[0, 1]).tolist()
+    return {
+        "accuracy": round(float(accuracy_score(labels, predicted)), 4),
+        "fake_caught": round(fake_ok / (fake_ok + fake_missed), 4),
+        "real_kept": round(real_ok / (real_ok + real_missed), 4),
+    }
 
-print("--- Training the Model ---")
-# Quickly train on the dummy dataset
-model.fit(padded, labels, epochs=5, verbose=1)
 
-print("--- Saving Model and Tokenizer ---")
-os.makedirs(os.path.dirname(__file__), exist_ok=True)
-model_path = os.path.join(os.path.dirname(__file__), 'model.h5')
-tokenizer_path = os.path.join(os.path.dirname(__file__), 'tokenizer.pkl')
+def main():
+    tf.keras.utils.set_random_seed(42)
+    df = load_articles()
+    train, rest = train_test_split(df, test_size=0.2, stratify=df.label, random_state=42)
+    valid, test = train_test_split(rest, test_size=0.5, stratify=rest.label, random_state=42)
+    print(f"{len(train)} training, {len(valid)} validation, {len(test)} test articles", flush=True)
 
-model.save(model_path)
-with open(tokenizer_path, 'wb') as f:
-    pickle.dump(tokenizer, f)
+    # A simple model to compare with. Both see only the first MAX_LENGTH words.
+    def opening(frame):
+        return frame.clean.str.split().str[:MAX_LENGTH].str.join(" ")
 
-print(f"Saved artifacts to {model_path} and {tokenizer_path}")
+    tfidf = TfidfVectorizer(max_features=VOCAB_SIZE, sublinear_tf=True)
+    simple = LogisticRegression(max_iter=1000).fit(tfidf.fit_transform(opening(train)), train.label)
+    baseline = score(test.label, simple.predict_proba(tfidf.transform(opening(test)))[:, 1])
+    print("baseline", baseline, flush=True)
+
+    tokenizer = Tokenizer(num_words=VOCAB_SIZE, oov_token="<OOV>")
+    tokenizer.fit_on_texts(train.clean)  # training articles only
+    x_train, x_valid, x_test = (to_model_input(tokenizer, f.text, MAX_LENGTH) for f in (train, valid, test))
+
+    model = build_model()
+    model.compile(loss="binary_crossentropy", optimizer="adam", metrics=["accuracy"])
+    history = model.fit(
+        x_train, train.label.values, validation_data=(x_valid, valid.label.values),
+        epochs=6, batch_size=128, verbose=2,
+        callbacks=[tf.keras.callbacks.EarlyStopping(patience=1, restore_best_weights=True)],
+    )
+    result = {
+        "articles": {"train": len(train), "validation": len(valid), "test": len(test)},
+        "epochs_run": len(history.history["loss"]),
+        "test": score(test.label, model.predict(x_test, verbose=0, batch_size=256)[:, 0]),
+        "baseline_tfidf_logistic_regression": baseline,
+    }
+    print(json.dumps(result, indent=2))
+
+    here = os.path.join(BACKEND, "model")
+    model.save(os.path.join(here, "model.h5"))
+    with open(os.path.join(here, "tokenizer.pkl"), "wb") as f:
+        pickle.dump(tokenizer, f)
+    with open(os.path.join(here, "metrics.json"), "w") as f:
+        json.dump(result, f, indent=2)
+
+
+if __name__ == "__main__":
+    main()

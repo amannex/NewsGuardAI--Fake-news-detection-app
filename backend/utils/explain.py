@@ -1,21 +1,17 @@
 import numpy as np
 from lime.lime_text import LimeTextExplainer
-from tensorflow.keras.preprocessing.sequence import pad_sequences
-from .preprocessing import clean_text
+from .preprocessing import clean_text, to_model_input
 
 class XAIExplainer:
-    def __init__(self, model, tokenizer, max_length=50):
+    def __init__(self, model, tokenizer):
         self.model = model
         self.tokenizer = tokenizer
-        self.max_length = max_length
         # class_names: index 0 -> Fake, index 1 -> Real
         self.explainer = LimeTextExplainer(class_names=['Fake', 'Real'])
 
     def predict_proba(self, texts):
-        # Clean texts and predict probabilities for both classes for LIME
-        cleaned = [clean_text(t) for t in texts]
-        sequences = self.tokenizer.texts_to_sequences(cleaned)
-        padded = pad_sequences(sequences, maxlen=self.max_length, padding='post', truncating='post')
+        # Predict probabilities for both classes for LIME
+        padded = to_model_input(self.tokenizer, texts, self.model.input_shape[1])
         
         # Model returns probability of being class 1 (REAL)
         preds = self.model.predict(padded, verbose=0)
@@ -30,7 +26,7 @@ class XAIExplainer:
         # Generate explanation for the given text
         # predict_proba method is passed to the explainer
         exp = self.explainer.explain_instance(
-            text, 
+            clean_text(text),  # explain only the words the model really reads
             self.predict_proba, 
             num_features=10, 
             num_samples=100  # Smaller sample size for faster processing, acceptable for demo

@@ -8,17 +8,17 @@ The application is fully deployed and accessible online:
 - **Backend (Railway):** Serving the FastAPI endpoints seamlessly to the Vercel UI.
 
 ## 🌟 Key Features
-- **Deep Learning Core**: Built on a Bidirectional LSTM (BiLSTM) model trained on the ISOT Fake News Dataset (~45,000 articles).
+- **Deep Learning Core**: Built on a Bidirectional LSTM (BiLSTM) model trained on about 30,000 English news articles.
 - **Explainable AI (XAI)**: Uses LIME (Local Interpretable Model-Agnostic Explanations) to provide human-readable visualizations of the model's decision-making process.
 - **Modern Web Interface**: A beautifully designed, responsive Light Theme frontend with real-time text analysis.
 - **Browser Extension**: Includes a Chrome/Edge extension that allows users to seamlessly analyze text highlighted on any webpage.
 
 ## 🛠️ Tech Stack
-- **Backend**: Python, FastAPI, TensorFlow/Keras, LIME, Pandas, NLTK
+- **Backend**: Python, FastAPI, TensorFlow/Keras, LIME, Pandas
 - **Frontend**: Vanilla HTML5, CSS3, JavaScript (No complex build tools required)
 - **Extension**: Chrome Manifest V3, HTML/JS/CSS
 - **Model**: Bidirectional LSTM (BiLSTM)
-- **Dataset**: ISOT Fake News Dataset
+- **Dataset**: [GonzaloA/fake_news](https://huggingface.co/datasets/GonzaloA/fake_news), cleaned
 
 ---
 
@@ -43,14 +43,9 @@ Ensure you have Python 3.8+ installed.
    ```
 
 ### 3. Model Training (Optional, if you need to retrain)
-To train the model on the full real-world dataset:
-1. Download the **ISOT Fake News Dataset** (often listed as "Fake and real news dataset" on Kaggle).
-2. Place the extracted `Fake.csv` and `True.csv` inside a newly created `backend/data/` folder.
-3. Run the training script:
-   ```bash
-   python model/train.py
-   ```
-   *(This will read all ~45,000 articles, train the BiLSTM, and save `model.h5` and `tokenizer.pkl` to the `backend/model` folder).*
+1. Download `train`, `validation` and `test` from the [fake_news dataset](https://huggingface.co/datasets/GonzaloA/fake_news/tree/main/data) (about 65 MB).
+2. Save them as `train.parquet`, `validation.parquet` and `test.parquet` in `backend/data/`.
+3. Run `python model/train.py`. It saves the model, the tokenizer and `metrics.json`.
 
 ### 4. Running the Application
 1. **Start the FastAPI Backend**:
@@ -77,6 +72,19 @@ To train the model on the full real-world dataset:
 5. The NewsGuard AI icon will appear in your browser. Click it to paste and analyze news seamlessly! (Ensure the FastAPI backend is running for it to work).
 
 ---
+
+## 📊 Results and Limits
+
+Tested on 3,767 articles kept out of training:
+
+| Model | Accuracy | Fake caught | Real kept |
+|---|---|---|---|
+| BiLSTM | 98.0% | 97.3% | 98.5% |
+| Simple baseline (TF-IDF + logistic regression) | 97.0% | 96.3% | 97.5% |
+
+**The first version had learned a shortcut.** Nearly every real article in the data comes from Reuters and says so. Adding "WASHINGTON (Reuters) -" to a fake article made that model call it real every time, and removing it left only 10% of real articles recognised. Publisher marks are now removed before training and prediction, and the same test no longer changes the results.
+
+**It judges writing style, not truth.** The real articles all come from one news agency, so the model learned "sounds like a news agency" against "sounds like a partisan blog". A false claim written in a formal news style can still be called real, and a true story written casually can be called fake. Do not use it to decide whether a story is true.
 
 ## 🧠 How the XAI Works
 When text is submitted, the BiLSTM generates a confidence score for whether the text is Real or Fake. Simultaneously, the LIME explainer perturbs the text (removes words systematically) to see how the prediction changes. 
