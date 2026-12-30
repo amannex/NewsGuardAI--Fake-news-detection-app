@@ -2,10 +2,8 @@
 
 NewsGuard AI is an end-to-end web platform and browser extension designed to detect fake news using Deep Learning. Going beyond a simple "Fake" or "Real" binary classification, this system utilizes **Explainable AI (LIME)** to visualize *why* the model made its decision, highlighting specific words that influenced the prediction.
 
-## 🌐 Live Demo
-The application is fully deployed and accessible online:
-- **Frontend (Vercel):** [https://news-guard-ai-fake-news-detection-a.vercel.app/](https://news-guard-ai-fake-news-detection-a.vercel.app/)
-- **Backend (Railway):** Serving the FastAPI endpoints seamlessly to the Vercel UI.
+## 🌐 Demo
+**The live demo is currently offline.** The [web page](https://news-guard-ai-fake-news-detection-a.vercel.app/) opens, but its prediction backend is not running, so it cannot check articles. To try the project, run the backend locally with the steps below.
 
 ## 🌟 Key Features
 - **Deep Learning Core**: Built on a Bidirectional LSTM (BiLSTM) model trained on about 30,000 English news articles.
@@ -56,6 +54,8 @@ Ensure you have Python 3.8+ installed.
    The API will be available at `http://127.0.0.1:8000`.
 
 2. **Serve the Frontend**:
+   In `frontend/script.js`, set `API_URL` to `http://127.0.0.1:8000/predict`. For the extension, do the same in `extension/popup.js`.
+
    Open a new terminal, navigate to the `frontend/` directory, and run a simple HTTP server:
    ```bash
    python -m http.server 8080
